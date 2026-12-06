@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Browser Strike — FPS</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body {
+    width:100%; height:100%; overflow:hidden; background:#0a0a0c;
+    font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+    user-select:none; -webkit-user-select:none; touch-action:none;
+    color:#e8e8e8;
+  }
+  canvas { display:block; }
+
+  /* ================= HUD ================= */
+  #hud { position:fixed; inset:0; pointer-events:none; z-index:10; display:none; }
+  #hud.active { display:block; }
+
+  #crosshair { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:44px; height:44px; }
+  .ch { position:absolute; background:rgba(120,255,150,0.85); box-shadow:0 0 3px rgba(0,0,0,0.9); }
+  .ch-t { left:50%; top:0; width:2px; height:11px; transform:translateX(-50%); }
+  .ch-b { left:50%; bottom:0; width:2px; height:11px; transform:translateX(-50%); }
+  .ch-l { top:50%; left:0; height:2px; width:11px; transform:translateY(-50%); }
+  .ch-r { top:50%; right:0; height:2px; width:11px; transform:translateY(-50%); }
+  .ch-dot { position:absolute; left:50%; top:50%; width:3px; height:3px; margin:-1.5px 0 0 -1.5px; background:rgba(120,255,150,0.95); border-radius:50%; }
+  #crosshair.aiming .ch-t { height:6px; } #crosshair.aiming .ch-b { height:6px; }
+  #crosshair.aiming .ch-l { width:6px; } #crosshair.aiming .ch-r { width:6px; }
+
+  #healthBox {
+    position:absolute; left:20px; bottom:20px; display:flex; align-items:baseline; gap:8px;
+    background:rgba(0,0,0,0.45); border:1px solid rgba(255,255,255,0.12);
+    padding:10px 18px; border-radius:8px; backdrop-filter:blur(4px);
+  }
+  #healthBox .lbl { font-size:12px; letter-spacing:2px; color:#8fb0ff; font-weight:700; }
+  #healthVal { font-size:30px; font-weight:800; color:#fff; min-width:52px; }
+  #healthVal.low { color:#ff5252; }
+
+  #ammoBox {
+    position:absolute; right:20px; bottom:20px; text-align:right;
+    background:rgba(0,0,0,0.45); border:1px solid rgba(255,255,255,0.12);
+    padding:10px 18px; border-radius:8px; backdrop-filter:blur(4px); min-width:130px;
+  }
+  #ammoVal { font-size:32px; font-weight:800; color:#ffd24a; }
+  #ammoVal.empty { color:#ff5252; }
+  #ammoBox .sep { font-size:20px; color:#666; margin:0 3px; }
+  #reserveVal { font-size:20px; color:#999; font-weight:700; }
+  #weaponName { font-size:11px; letter-spacing:2px; color:#9aa5b1; margin-top:2px; }
+
+  #scoreBox {
+    position:absolute; top:16px; left:50%; transform:translateX(-50%);
+    background:rgba(0,0,0,0.45); border:1px solid rgba(255,255,255,0.12);
+    padding:7px 22px; border-radius:20px; font-size:13px; letter-spacing:2px; font-weight:700;
+    color:#9aa5b1; backdrop-filter:blur(4px);
+  }
+  #scoreBox span { color:#6ee7a8; font-size:16px; }
+  #teamTag { position:absolute; top:16px; left:16px; font-size:11px; letter-spacing:2px; font-weight:800;
+    padding:6px 12px; border-radius:5px; background:rgba(60,110,220,0.35);
+    border:1px solid rgba(90,150,255,0.5); color:#a8c8ff; }
+
+  #hitmarker { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%) scale(1.6);
+    font-size:24px; color:#fff; opacity:0; transition:opacity .1s; font-weight:300; }
+  #hitmarker.show { opacity:1; }
+  #hitmarker.kill { color:#ff4444; }
+
+  #damageVignette { position:fixed; inset:0; pointer-events:none; z-index:11; opacity:0;
+    background:radial-gradient(ellipse at center, transparent 45%, rgba(200,0,0,0.65) 100%);
+    transition:opacity .25s; }
+
+  #killfeed { position:absolute; top:60px; right:16px; text-align:right; font-size:13px; }
+  .kf { background:rgba(0,0,0,0.55); padding:5px 12px; border-radius:4px; margin-bottom:5px;
+    border-right:3px solid #e05a3a; animation:kfIn .2s ease; color:#ddd; }
+  @keyframes kfIn { from { opacity:0; transform:translateX(20px); } }
+
+  #reloadHint { position:absolute; left:50%; top:58%; transform:translateX(-50%);
+    font-size:15px; letter-spacing:2px; color:#ffd24a; font-weight:700; opacity:0; transition:opacity .2s; }
+  #reloadHint.show { opacity:1; }
+
+  /* ================= MENUS ================= */
+  .overlay {
+    position:fixed; inset:0; z-index:50; display:flex; align-items:center; justify-content:center;
+    background:radial-gradient(circle at 50% 30%, #1b2434 0%, #080a0f 75%);
+    flex-direction:column; padding:20px;
+  }
+  .overlay.hidden { display:none; }
+
+  .logo { font-size:clamp(34px,7vw,64px); font-weight:900; letter-spacing:4px; text-align:center;
+    background:linear-gradient(180deg,#ffd24a 0%,#e07a2a 100%);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    text-shadow:0 0 40px rgba(224,122,42,0.35); line-height:1.05; }
+  .subtitle { font-size:clamp(11px,2vw,14px); letter-spacing:5px; color:#5a6a80; margin-top:8px; margin-bottom:34px; text-transform:uppercase; }
+
+  .btn {
+    pointer-events:auto; cursor:pointer; border:none; border-radius:8px;
+    padding:15px 44px; font-size:17px; font-weight:800; letter-spacing:2px;
+    background:linear-gradient(180deg,#e0a02a,#b8741a); color:#1a1205;
+    transition:transform .12s, box-shadow .12s, filter .12s;
+    box-shadow:0 5px 0 #6b4410, 0 8px 20px rgba(0,0,0,0.5); margin:7px;
+  }
+  .btn:hover { filter:brightness(1.12); transform:translateY(-1px); }
+  .btn:active { transform:translateY(3px); box-shadow:0 2px 0 #6b4410; }
+  .btn.secondary { background:linear-gradient(180deg,#3a4657,#252d3a); color:#c8d4e4; box-shadow:0 5px 0 #12171f, 0 8px 20px rgba(0,0,0,0.5); }
+  .btn.small { padding:11px 26px; font-size:13px; }
+
+  .modeSelect { display:flex; gap:16px; margin-bottom:8px; flex-wrap:wrap; justify-content:center; }
+  .modeCard {
+    pointer-events:auto; cursor:pointer; width:170px; padding:22px 14px; text-align:center;
+    border-radius:12px; border:2px solid #2a3444; background:rgba(255,255,255,0.03);
+    transition:all .15s;
+  }
+  .modeCard:hover { border-color:#e0a02a; background:rgba(224,160,42,0.08); }
+  .modeCard.selected { border-color:#e0a02a; background:rgba(224,160,42,0.15); box-shadow:0 0 24px rgba(224,160,42,0.25); }
+  .modeCard .ico { font-size:34px; margin-bottom:8px; }
+  .modeCard .nm { font-size:15px; font-weight:800; letter-spacing:1px; color:#e8e8e8; }
+  .modeCard .ds { font-size:10.5px; color:#6a7a90; margin-top:5px; line-height:1.4; }
+
+  .panelTitle { font-size:22px; font-weight:900; letter-spacing:3px; color:#e0a02a; margin-bottom:22px; }
+
+  .settingRow { display:flex; align-items:center; justify-content:space-between; gap:20px;
+    width:min(380px,90vw); padding:13px 0; border-bottom:1px solid rgba(255,255,255,0.07); }
+  .settingRow label { font-size:13px; letter-spacing:1px; color:#b8c4d4; font-weight:600; }
+  .settingRow input[type=range] { width:150px; accent-color:#e0a02a; cursor:pointer; }
+  .settingRow .val { font-size:12px; color:#e0a02a; font-weight:700; width:34px; text-align:right; }
+
+  .controlsList { font-size:12.5px; color:#8a97a8; line-height:2.1; text-align:left; }
+  .controlsList b { color:#e0a02a; display:inline-block; min-width:76px; }
+
+  /* ================= MOBILE CONTROLS ================= */
+  #mobileControls { position:fixed; inset:0; z-index:20; pointer-events:none; display:none; }
+  body.mobile #mobileControls { display:block; }
+
+  #lookZone { position:fixed; left:45%; top:0; right:0; bottom:0; pointer-events:auto; z-index:20; }
+  #joyZone  { position:fixed; left:0; bottom:0; width:48%; height:62%; pointer-events:auto; z-index:21; }
+
+  #joyBase {
+    position:absolute; left:28px; bottom:28px; width:130px; height:130px; border-radius:50%;
+    background:rgba(255,255,255,0.06); border:2px solid rgba(255,255,255,0.16);
+    pointer-events:none; transition:opacity .2s;
+  }
+  #joyKnob {
+    position:absolute; left:50%; top:50%; width:56px; height:56px; margin:-28px 0 0 -28px;
+    border-radius:50%; background:rgba(224,160,42,0.55); border:2px solid rgba(255,210,74,0.8);
+    pointer-events:none; box-shadow:0 0 16px rgba(224,160,42,0.4);
+  }
+
+  .tbtn {
+    position:absolute; pointer-events:auto; border-radius:50%;
+    background:rgba(255,255,255,0.09); border:2px solid rgba(255,255,255,0.2);
+    display:flex; align-items:center; justify-content:center;
+    font-size:11px; font-weight:800; letter-spacing:1px; color:#dfe6ee;
+    transition:background .1s, transform .1s; backdrop-filter:blur(3px);
+  }
+  .tbtn:active, .tbtn.on { background:rgba(224,160,42,0.45); transform:scale(0.93); border-color:#e0a02a; }
+
+  #btnFire   { right:26px; bottom:100px; width:92px; height:92px; font-size:13px;
+               background:rgba(220,60,50,0.28); border-color:rgba(255,90,80,0.55); }
+  #btnAim    { right:130px; bottom:120px; width:64px; height:64px; }
+  #btnReload { right:32px; bottom:206px; width:60px; height:60px; font-size:10px; }
+  #btnJump   { right:130px; bottom:210px; width:60px; height:60px; font-size:10px; }
+  #btnSwap   { right:218px; bottom:126px; width:56px; height:56px; font-size:10px; }
+
+  @media (max-height:480px) {
+    #joyBase { width:104px; height:104px; left:18px; bottom:18px; }
+    #joyKnob { width:46px; height:46px; margin:-23px 0 0 -23px; }
+    #btnFire { width:76px; height:76px; bottom:78px; right:20px; }
+    #btnAim { width:54px; height:54px; bottom:96px; right:108px; }
+    #btnReload { bottom:168px; right:26px; width:52px; height:52px; }
+    #btnJump { bottom:172px; right:108px; width:52px; height:52px; }
+    #btnSwap { bottom:104px; right:186px; width:48px; height:48px; }
+  }
+
+  #rotateHint { position:fixed; inset:0; z-index:80; background:#080a0f; display:none;
+    align-items:center; justify-content:center; flex-direction:column; gap:16px; text-align:center; padding:30px; }
+  #rotateHint .ico { font-size:54px; }
+  #rotateHint p { font-size:15px; color:#8a97a8; letter-spacing:1px; }
+</style>
+</head>
+<body>
+
+<!-- ============ MENU PRINCIPAL ============ -->
+<div id="mainMenu" class="overlay">
+  <div class="logo">BROWSER STRIKE</div>
+  <div class="subtitle">FPS Multiplayer-Style · v1.0</div>
+
+  <div class="modeSelect">
+    <div class="modeCard selected" data-mode="pc" id="cardPC">
+      <div class="ico">🖥️</div>
+      <div class="nm">PC</div>
+      <div class="ds">Teclado + Mouse<br>WASD · Pointer Lock</div>
+    </div>
+    <div class="modeCard" data-mode="mobile" id="cardMobile">
+      <div class="ico">📱</div>
+      <div class="nm">MOBILE</div>
+      <div class="ds">Joystick + Touch<br>Controles na tela</div>
+    </div>
+  </div>
+
+  <button class="btn" id="btnPlay">JOGAR</button>
+  <button class="btn secondary small" id="btnSettings">CONFIGURAÇÕES</button>
+  <button class="btn secondary small" id="btnHelp">CONTROLES</button>
+</div>
+
+<!-- ============ CONFIGURAÇÕES ============ -->
+<div id="settingsMenu" class="overlay hidden">
+  <div class="panelTitle">CONFIGURAÇÕES</div>
+
+  <div class="settingRow">
+    <label>Sensibilidade</label>
+    <input type="range" id="sensSlider" min="1" max="20" value="8">
+    <span class="val" id="sensVal">8</span>
+  </div>
+  <div class="settingRow">
+    <label>Qualidade Gráfica</label>
+    <input type="range" id="qualitySlider" min="1" max="3" value="2">
+    <span class="val" id="qualityVal">2</span>
+  </div>
+  <div class="settingRow">
+    <label>Campo de Visão (FOV)</label>
+    <input type="range" id="fovSlider" min="60" max="105" value="75">
+    <span class="val" id="fovVal">75</span>
+  </div>
+  <div class="settingRow">
+    <label>Inverter Eixo Y</label>
+    <input type="range" id="invertSlider" min="0" max="1" value="0">
+    <span class="val" id="invertVal">0</span>
+  </div>
+
+  <button class="btn small" id="btnBackSettings" style="margin-top:26px;">VOLTAR</button>
+</div>
+
+<!-- ============ CONTROLES / AJUDA ============ -->
+<div id="helpMenu" class="overlay hidden">
+  <div class="panelTitle">CONTROLES</div>
+  <div class="controlsList">
+    <div><b>W A S D</b> Movimentação</div>
+    <div><b>MOUSE</b> Olhar / Câmera</div>
+    <div><b>CLIQUE ESQ.</b> Atirar</div>
+    <div><b>CLIQUE DIR.</b> Mirar (ADS)</div>
+    <div><b>R</b> Recarregar</div>
+    <div><b>ESPAÇO</b> Pular</div>
+    <div><b>SHIFT</b> Andar devagar</div>
+    <div><b>1 / 2 / Q</b> Trocar de arma</div>
+    <div><b>ESC</b> Pausar</div>
+  </div>
+  <button class="btn small" id="btnBackHelp" style="margin-top:26px;">VOLTAR</button>
+</div>
+
+<!-- ============ PAUSA ============ -->
+<div id="pauseMenu" class="overlay hidden">
+  <div class="panelTitle">PAUSADO</div>
+  <button class="btn" id="btnResume">CONTINUAR</button>
+  <button class="btn secondary small" id="btnQuit">SAIR PARA O MENU</button>
+</div>
+
+<!-- ============ GAME OVER ============ -->
+<div id="deadOverlay" class="overlay hidden" style="background:rgba(60,0,0,0.72); backdrop-filter:blur(3px);">
+  <div class="logo" style="font-size:clamp(28px,6vw,46px);">VOCÊ MORREU</div>
+  <div class="subtitle" id="deadInfo">Renascendo...</div>
+</div>
+
+<!-- ============ HUD ============ -->
+<div id="hud">
+  <div id="teamTag">CT — CONTRA-TERRORISTA</div>
+  <div id="scoreBox">ABATES <span id="killVal">0</span> &nbsp;·&nbsp; MORTES <span id="deathVal" style="color:#ff6b6b;">0</span></div>
+  <div id="crosshair">
+    <div class="ch ch-t"></div><div class="ch ch-b"></div>
+    <div class="ch ch-l"></div><div class="ch ch-r"></div>
+    <div class="ch-dot"></div>
+  </div>
+  <div id="hitmarker">✕</div>
+  <div id="reloadHint">RECARREGANDO...</div>
+  <div id="healthBox"><span class="lbl">HP</span><span id="healthVal">100</span></div>
+  <div id="ammoBox">
+    <span id="ammoVal">30</span><span class="sep">/</span><span id="reserveVal">90</span>
+    <div id="weaponName">AK-47</div>
+  </div>
+  <div id="killfeed"></div>
+</div>
+<div id="damageVignette"></div>
+
+<!-- ============ CONTROLES MOBILE ============ -->
+<div id="mobileControls">
+  <div id="joyZone"></div>
+  <div id="lookZone"></div>
+  <div id="joyBase"><div id="joyKnob"></div></div>
+  <button class="tbtn" id="btnFire">FOGO</button>
+  <button class="tbtn" id="btnAim">MIRA</button>
+  <button class="tbtn" id="btnReload">RECARGA</button>
+  <button class="tbtn" id="btnJump">PULAR</button>
+  <button class="tbtn" id="btnSwap">ARMA</button>
+</div>
+
+<div id="rotateHint">
+  <div class="ico">🔄</div>
+  <p>Gire o dispositivo para a horizontal<br>para uma melhor experiência</p>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.150.1/build/three.min.js"></script>
+<script>
+/* =========================================================================
+   BROWSER STRIKE — FPS 3D para navegador
+   Three.js · WebGL · Pointer Lock · Touch Controls
+   ========================================================================= */
+(function () {
+  'use strict';
+
+  // ---------------------------------------------------------------------
+  // DETECÇÃO E CONFIGURAÇÃO GLOBAL
+  // ---------------------------------------------------------------------
+  const IS_TOUCH_DEVICE = ('ontouchstart' in window) ||
+                          (navigator.maxTouchPoints > 0) ||
+                          /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+  const SETTINGS = {
+    sensitivity: 8,     // 1..20
+    quality: 2,         // 1..3
+    fov: 75,
+    invertY: 0,
+  };
+
+  const state = {
+    mode: IS_TOUCH_DEVICE ? 'mobile' : 'pc', // 'pc' | 'mobile'
+    running: false,
+    paused: false,
+    dead: false,
+    kills: 0,
+    deaths: 0,
+    mouseSensitivity: 1.0,
+  };
+
+  // ---------------------------------------------------------------------
+  // THREE.JS — VARIÁVEIS PRINCIPAIS
+  // ---------------------------------------------------------------------
+  let renderer, scene, camera, clock, raycaster;
+  let canvasEl;
+
+  const wallMeshes = [];     // meshes das paredes (para raycast / LOS)
+  const colliders = [];      // Box3 para colisão XZ
+  const bots = [];           // lista de bots
+  const botMeshes = [];      // meshes dos bots (para raycast)
+  const tracers = [];        // tracers temporários
+  const particlePool = [];   // efeitos de impacto
+
+  // ---------------------------------------------------------------------
+  // JOGADOR
+  // ---------------------------------------------------------------------
+  const EYE_HEIGHT = 1.7;
+  const player = {
+    pos: new THREE.Vector3(0, EYE_HEIGHT, 18),
+    vel: new THREE.Vector3(),
+    yaw: 0,
+    pitch: 0,
+    radius: 0.36,
+    onGround: true,
+    health: 100,
+    maxHealth: 100,
+    aimAmount: 0,        // 0..1 interpolação do ADS
+    recoilPitch: 0,
+    moving: false,
+  };
+
+  // ---------------------------------------------------------------------
+  // ARMAS
+  // ---------------------------------------------------------------------
+  const WEAPONS = [
+    {
+      id: 'rifle', name: 'AK-47', auto: true,
+      damage: 24, rate: 0.095, mag: 30, ammo: 30, reserve: 90,
+      spread: 0.016, recoil: 0.016, reloadTime: 2.1,
+      range: 120, reloading: false, cooldown: 0,
+    },
+    {
+      id: 'pistol', name: 'USP-S', auto: false,
+      damage: 34, rate: 0.26, mag: 12, ammo: 12, reserve: 60,
+      spread: 0.009, recoil: 0.024, reloadTime: 1.7,
+      range: 100, reloading: false, cooldown: 0,
+    },
+  ];
+  let weaponIndex = 0;
+  const currentWeapon = () => WEAPONS[weaponIndex];
+
+  // ---------------------------------------------------------------------
+  // INPUT
+  // ---------------------------------------------------------------------
+  const keys = Object.create(null);
+  let mouseFiring = false;
+  let aiming = false;
+  let pointerLocked = false;
+
+  // Mobile
+  const joy = { active: false, x: 0, y: 0, pointerId: null, baseX: 0, baseY: 0 };
+  let lookPointerId = null;
+  let lookLastX = 0, lookLastY = 0;
+
+  // ---------------------------------------------------------------------
+  // MAPA — geometria, colisores, cores
+  // ---------------------------------------------------------------------
+  const COL = {
+    floor:    0xc2b280,
+    floorDark:0xa89a6a,
+    wall:     0xa89b7c,
+    wallDark: 0x8d8168,
+    crate:    0x8b6f47,
+    sky:      0x9ab5d0,
+  };
+
+  // {x, z, w, d, h}
+  const MAP_WALLS = [
+    // Cerca externa
+    { x: 0,    z: -22.5, w: 46, d: 1,  h: 7 },
+    { x: 0,    z:  22.5, w: 46, d: 1,  h: 7 },
+    { x: -22.5,z: 0,     w: 1,  d: 46, h: 7 },
+    { x: 22.5, z: 0,     w: 1,  d: 46, h: 7 },
+
+    // Bloco central
+    { x: 0, z: 0, w: 8, d: 8, h: 3.2 },
+
+    // Paredes médias (criam rotas)
+    { x: -12, z: 0, w: 1,  d: 12, h: 4 },
+    { x:  12, z: 0, w: 1,  d: 12, h: 4 },
+    { x: 0, z: -12, w: 12, d: 1,  h: 4 },
+    { x: 0, z:  12, w: 12, d: 1,  h: 4 },
+
+    // Caixas / cobertura
+    { x: -7,  z: -7,  w: 2.4, d: 2.4, h: 2.2 },
+    { x:  7,  z:  7,  w: 2.4, d: 2.4, h: 2.2 },
+    { x: -7,  z:  7,  w: 2.4, d: 2.4, h: 2.2 },
+    { x:  7,  z: -7,  w: 2.4, d: 2.4, h: 2.2 },
+
+    { x: -18, z: -6,  w: 2.2, d: 5,   h: 2.6 },
+    { x:  18, z:  6,  w: 2.2, d: 5,   h: 2.6 },
+    { x: -6,  z:  18, w: 5,   d: 2.2, h: 2.6 },
+    { x:  6,  z: -18, w: 5,   d: 2.2, h: 2.6 },
+  ];
+
+  const SPAWN_POINTS = [
+    new THREE.Vector3(-18, 0, -18),
+    new THREE.Vector3( 18, 0, -18),
+    new THREE.Vector3(  0, 0, -18),
+    new THREE.Vector3(-18, 0,  18),
+    new THREE.Vector3( 18, 0,  18),
+    new THREE.Vector3(  0, 0, -16),
+  ];
+
+  // ---------------------------------------------------------------------
+  // INICIALIZAÇÃO DO THREE
+  // ---------------------------------------------------------------------
+  function initThree() {
+    renderer = new THREE.WebGLRenderer({
+      antialias: !IS_TOUCH_DEVICE,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    const maxDPR = IS_TOUCH_DEVICE ? 1.5 : 2;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDPR));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.domElement.id = 'gameCanvas';
+    document.body.insertBefore(renderer.domElement, document.body.firstChild);
+    canvasEl = renderer.domElement;
+
+    sc
